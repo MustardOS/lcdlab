@@ -16,6 +16,7 @@
 
 #define MINUTES 70
 #define ROLLS 24
+#define EXTRA_PRESSES 4
 
 static LCDContent c;
 static LCDMachine booted, m;
@@ -28,12 +29,12 @@ static void run_seconds(LCDMachine *mm, unsigned s)
 
 static uint8_t rd(const LCDMachine *mm, unsigned a) { return sm5xx_ram_read(&mm->cpu, (uint8_t)a); }
 
-static int boot(void)
+static int boot(unsigned presses)
 {
     if (lcd_machine_init(&booted, c.def, c.rom, c.rom_size) != 0)
         return -1;
     lcd_machine_attach_melody(&booted, c.melody, c.melody_size);
-    return lcd_machine_boot_to_clock(&booted) ? 0 : -1;
+    return lcd_machine_boot_to_clock(&booted, presses) ? 0 : -1;
 }
 
 /* reads a layout back as hour (0-23) and minute; -1 when the nibbles are not a valid time.
@@ -70,7 +71,7 @@ static int step(const LCDRtcDef *r, unsigned hour, unsigned minute, unsigned *oh
 {
     unsigned s;
     lcd_machine_clone(&m, &booted);
-    lcd_rtc_write(&m.cpu, r, hour, minute);
+    lcd_rtc_write(&m.cpu, r, hour, minute, 0);
     for (s = 0; s < 61; ++s) {
         run_seconds(&m, 1);
         if (rd(&m, r->m1) != minute % 10u)
@@ -80,7 +81,57 @@ static int step(const LCDRtcDef *r, unsigned hour, unsigned minute, unsigned *oh
     return decode(&m, r, oh, om);
 }
 
-static int verify(const LCDRtcDef *r)
+static unsigned minutes_after(const LCDRtcDef *r, unsigned s10, unsigned s1, unsigned v, unsigned limit)
+{
+    unsigned s, was;
+    lcd_machine_clone(&m, &booted);
+    lcd_rtc_write(&m.cpu, r, 10, 34, 0);
+    run_seconds(&m, 1);
+    was = rd(&m, r->m1);
+    sm5xx_ram_write(&m.cpu, (uint8_t)s10, (uint8_t)(v / 10u));
+    sm5xx_ram_write(&m.cpu, (uint8_t)s1, (uint8_t)(v % 10u));
+    for (s = 1; s <= limit; ++s) {
+        run_seconds(&m, 1);
+        if (rd(&m, r->m1) != was)
+            return s;
+    }
+    return 0;
+}
+
+static void find_seconds(LCDRtcDef *r)
+{
+    static uint8_t secs[130][128];
+    unsigned a, b, k;
+    lcd_machine_clone(&m, &booted);
+    run_seconds(&m, 3);
+    for (k = 0; k < 130; ++k) {
+        run_seconds(&m, 1);
+        for (a = 0; a < 128; ++a)
+            secs[k][a] = rd(&m, a);
+    }
+    for (a = 0; a < 128; ++a) {
+        for (k = 1; k < 130 && secs[k][a] == (secs[0][a] + k) % 10u; ++k)
+            ;
+        if (k < 130)
+            continue;
+        for (b = 0; b < 128; ++b) {
+            unsigned late, early;
+            for (k = 0; k < 130 && secs[k][b] == (secs[0][b] + (secs[0][a] + k) / 10u) % 6u; ++k)
+                ;
+            if (k < 130 || b == a)
+                continue;
+            late = minutes_after(r, b, a, 59, 3);
+            early = minutes_after(r, b, a, 0, 62);
+            if (late >= 1 && late <= 2 && early >= 59 && early <= 61) {
+                r->s10 = (uint8_t)b;
+                r->s1 = (uint8_t)a;
+                return;
+            }
+        }
+    }
+}
+
+static int verify(LCDRtcDef *r)
 {
     static const unsigned tests[][4] = {{15, 47, 15, 48}, {9, 59, 10, 0}, {11, 59, 12, 0}, {23, 59, 0, 0},
                                         {12, 59, 13, 0}, {0, 59, 1, 0}, {21, 59, 22, 0}};
@@ -97,18 +148,17 @@ static int verify(const LCDRtcDef *r)
         if (h != want_h || mi != tests[i][3])
             return 0;
     }
+    find_seconds(r);
     lcd_machine_clone(&m, &booted);
-    lcd_rtc_write(&m.cpu, r, 15, 47);
-    run_seconds(&m, 2);
+    lcd_machine_show_clock(&m, r, 15, 47, 20);
     memcpy(a, m.display_state, sizeof(a));
     lcd_machine_clone(&m, &booted);
-    lcd_rtc_write(&m.cpu, r, 8, 12);
-    run_seconds(&m, 2);
+    lcd_machine_show_clock(&m, r, 8, 12, 20);
     memcpy(b, m.display_state, sizeof(b));
     return memcmp(a, b, sizeof(a)) != 0;
 }
 
-static int find(const char *path)
+static int find(const char *path, unsigned presses)
 {
     static uint8_t mins[MINUTES][128], rolls[ROLLS][128];
     unsigned k, a, b, i, found = 0;
@@ -116,7 +166,7 @@ static int find(const char *path)
         fprintf(stderr, "%s: %s\n", path, c.message);
         return 0;
     }
-    if (boot() != 0) {
+    if (boot(presses) != 0) {
         fprintf(stderr, "%s: no Time button\n", c.def->id);
         lcd_content_free(&c);
         return 0;
@@ -226,11 +276,13 @@ static int find(const char *path)
                     }
                 }
             if (found)
-                printf("{\"%s\", {1, 0x%02x, 0x%02x, 0x%02x, 0x%02x, 0x%x, 0x%x, 0x%x, 0x%02x, %u, %u, %u}},\n",
-                       c.def->id, r.h10, r.h1, r.m10, r.m1, r.base, r.am, r.pm, r.ap, r.ap_am, r.ap_pm, r.h24);
+                printf("{\"%s\", {1, 0x%02x, 0x%02x, 0x%02x, 0x%02x, 0x%x, 0x%x, 0x%x, 0x%02x, %u, %u, %u, "
+                       "0x%02x, 0x%02x, %u}},\n",
+                       c.def->id, r.h10, r.h1, r.m10, r.m1, r.base, r.am, r.pm, r.ap, r.ap_am, r.ap_pm, r.h24, r.s10,
+                       r.s1, presses);
         }
     }
-    if (!found)
+    if (!found && presses == EXTRA_PRESSES)
         fprintf(stderr, "%s: no verified clock layout\n", c.def->id);
     fflush(stdout);
     lcd_content_free(&c);
@@ -240,12 +292,17 @@ static int find(const char *path)
 int main(int argc, char **argv)
 {
     int i, n = 0;
+    unsigned presses;
     if (argc < 2) {
         fprintf(stderr, "usage: %s set.zip [set.zip ...]\n", argv[0]);
         return 2;
     }
     for (i = 1; i < argc; ++i)
-        n += find(argv[i]);
+        for (presses = 0; presses <= EXTRA_PRESSES; ++presses)
+            if (find(argv[i], presses)) {
+                n++;
+                break;
+            }
     fprintf(stderr, "%d of %d sets have a verified clock layout\n", n, argc - 1);
     return 0;
 }

@@ -30,7 +30,7 @@ CORE_SOURCES := \
 	src/diagnostics/game.c \
 	src/diagnostics/audio.c \
 	src/diagnostics/display.c
-SOURCES := src/libretro.c $(CORE_SOURCES)
+SOURCES := src/libretro.c src/options.c $(CORE_SOURCES)
 OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SOURCES))
 TESTS := cpu_test machine_test loader_test render_test smoke game_test
 FIXTURES := $(BUILD_DIR)/fixtures

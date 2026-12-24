@@ -235,28 +235,30 @@ static void test_clock(void)
         return;
     /* Helmet: hour tens carries PM in bit 3 */
     CHECK_EQ(lcd_machine_init(&m2, helmet, zeros, helmet->rom.size), 0);
-    CHECK(lcd_machine_set_clock(&m2, 19, 42));
+    CHECK(lcd_machine_set_clock(&m2, 19, 42, 37));
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x36), 0x8);
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x37), 7);
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x38), 4);
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x39), 2);
-    CHECK(lcd_machine_set_clock(&m2, 0, 5)); /* midnight shows 12 AM */
+    CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x3a), 3);
+    CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x3b), 7);
+    CHECK(lcd_machine_set_clock(&m2, 0, 5, 37)); /* midnight shows 12 AM */
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x36), 0x1);
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x37), 2);
-    CHECK(lcd_machine_set_clock(&m2, 12, 0)); /* noon is 12 PM */
+    CHECK(lcd_machine_set_clock(&m2, 12, 0, 37)); /* noon is 12 PM */
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x36), 0x9);
-    CHECK(!lcd_machine_set_clock(&m2, 24, 0));
-    CHECK(!lcd_machine_set_clock(&m2, 1, 60));
+    CHECK(!lcd_machine_set_clock(&m2, 24, 0, 37));
+    CHECK(!lcd_machine_set_clock(&m2, 1, 60, 37));
     /* Ball: plain digits, SM5A RAM mirror 0x48 = 0x58 = 0x68 = 0x78 */
     CHECK_EQ(lcd_machine_init(&m2, ball, zeros, ball->rom.size), 0);
-    CHECK(lcd_machine_set_clock(&m2, 22, 9));
+    CHECK(lcd_machine_set_clock(&m2, 22, 9, 37));
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x78), 1);
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x59), 0);
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x4a), 0);
     CHECK_EQ(sm5xx_ram_read(&m2.cpu, 0x4b), 9);
     /* machines without a verified clock layout are left alone */
     CHECK_EQ(lcd_machine_init(&m2, gauntlet, zeros, gauntlet->rom.size), 0);
-    CHECK(!lcd_machine_set_clock(&m2, 10, 10));
+    CHECK(!lcd_machine_set_clock(&m2, 10, 10, 37));
 }
 
 static int16_t tone[1000];

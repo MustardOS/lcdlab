@@ -67,6 +67,8 @@ typedef struct {
     uint8_t base, am, pm;
     uint8_t ap, ap_am, ap_pm; /* separate AM/PM nibble address and values, ap = 0xff when none */
     uint8_t h24;              /* hours run 0-23 */
+    uint8_t s10, s1;
+    uint8_t presses;
 } LCDRtcDef;
 
 typedef struct {

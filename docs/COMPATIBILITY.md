@@ -1,6 +1,6 @@
 # Compatibility
 
-- This list covers the machines in MAME 0.289 `hh_sm510.cpp` that LCD Lab runs.
+- LCD Lab runs every machine in `hh_sm510.cpp` from MAME 0.289 (23 December 2026 sources).
 - `tools/mame_registry.py` generates this file.
 - Edit the generator, not this file.
 - **Clock** marks games that start at the system time.
@@ -88,7 +88,8 @@
 | `vinnpukh` | Vinni-Pukh | 199? | SM511 | Yes |  |
 | `auslalom` | Autoslalom | 1990 | SM5A | Yes |  |
 | `elbaskb` | Basketbol (Elektronika) | 199? | SM5A |  | LED layout built in |
-| `vesarif` | Vesolaya arifmetika | 1992 | SM511 |  |  |
+| `supkubik` | Superkubiki | 199? | SM510 |  |  |
+| `vesarif` | Vesolaya arifmetika | 1992 | SM511 | Yes |  |
 | `uchitari` | Uchitel' arifmetiki (prototype?) | 1991 | SM511 |  | keypad keys on the keyboard |
 | `kdribble` | Double Dribble (handheld) | 1989 | SM510 |  |  |
 | `kcontra` | Contra (handheld) | 1989 | SM511 |  |  |
@@ -175,7 +176,7 @@
 | `tigarden` | Thief in Garden | 1983 | SM510 |  | keypad keys on the keyboard |
 | `trsrescue` | Space Rescue | 1982 | SM510 | Yes |  |
 | `trthuball` | Thunder Ball (Tronica) | 1983 | SM510 | Yes |  |
-| `trsgkeep` | Super Goal Keeper | 1983 | SM5A |  |  |
+| `trsgkeep` | Super Goal Keeper | 1983 | SM5A | Yes |  |
 | `trspacmis` | Space Mission (Tronica) | 1982 | SM5A | Yes |  |
 | `trspider` | Spider (Tronica) | 1982 | SM5A | Yes |  |
 | `trspacadv` | Space Adventure | 1982 | SM511 |  | keypad keys on the keyboard |

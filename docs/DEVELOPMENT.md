@@ -2,7 +2,8 @@
 
 ## Source layout
 
-- `src/libretro.c` holds the Libretro API with options, input, audio, video and save states.
+- `src/libretro.c` holds the Libretro API with input, audio, video, battery memory and save states.
+- `src/options.c` holds the core options, their help text and the fallbacks for older frontends.
 - `src/cpu/` holds the SM5xx CPUs adapted from MAME.
 - `src/hardware/` holds the `hh_sm510` board with the input matrix, wiring, piezo, LCD decay, board variants and clock writes.
 - `src/content/` holds the machine registry, ROM set loading, `.gnw` loading, sample packs and clock layouts.

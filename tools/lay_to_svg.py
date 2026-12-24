@@ -4,7 +4,8 @@
 Usage: tools/lay_to_svg.py elbaskb.lay elbaskb > src/content/builtin_elbaskb.inc
 
 Covers the elements MAME's elbaskb.lay uses: rect, disk, led7seg and an embedded SVG
-line, groups with flips and quarter turns. Text is not drawn (nanosvg has no fonts).
+line, groups with flips and quarter turns, and text made of the letters in LETTERS
+(nanosvg has no fonts, so they are drawn as strokes).
 Lamps named x.y.z become segments, drawn after all static shapes (the layout shows either
 the lit or the unlit state, never both, so this is the same picture); 7-segment digits are mapped to the MCU outputs
 with elbaskb_state::update_display's formula. The layout is CC0-1.0 (hap).
@@ -86,6 +87,37 @@ SEG7 = [[(0.18, 0.06), (0.82, 0.06), (0.74, 0.12), (0.26, 0.12)],
         [(0.2, 0.5), (0.26, 0.47), (0.74, 0.47), (0.8, 0.5), (0.74, 0.53), (0.26, 0.53)]]
 
 
+# strokes on a grid 4 wide and 6 high
+LETTERS = {"А": [[(0, 6), (1.6, 0), (2.4, 0), (4, 6)], [(0.8, 4), (3.2, 4)]],
+           "Б": [[(3.6, 0), (0, 0), (0, 6), (3, 6), (4, 5), (4, 3.6), (3, 2.6), (0, 2.6)]],
+           "Е": [[(4, 0), (0, 0), (0, 6), (4, 6)], [(0, 3), (3.2, 3)]],
+           "Ж": [[(2, 0), (2, 6)], [(0, 0), (2, 3), (0, 6)], [(4, 0), (2, 3), (4, 6)]],
+           "К": [[(0, 0), (0, 6)], [(4, 0), (0, 3.2)], [(1.2, 2.4), (4, 6)]],
+           "О": [[(1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6), (0, 5), (0, 1), (1, 0)]],
+           "П": [[(0, 6), (0, 0), (4, 0), (4, 6)]],
+           "Р": [[(0, 6), (0, 0), (3, 0), (4, 1), (4, 2.4), (3, 3.4), (0, 3.4)]],
+           "Т": [[(0, 0), (4, 0)], [(2, 0), (2, 6)]],
+           "У": [[(0, 0), (2, 3.6)], [(4, 0), (1.4, 5.4), (0.6, 6), (0, 6)]]}
+
+
+def text(f, string, align, aspect, fill, alpha):
+    """aspect: width of the box in text heights; align: 1 left, 2 right, 0 centred"""
+    unit, pitch, half = 1 / 8, 5.6, 0.45
+    width = (len(string) * pitch - 1.6) * unit / aspect
+    left = {1: 0.0, 2: 1.0 - width}.get(align, (1.0 - width) / 2)
+    out = []
+    for i, letter in enumerate(string):
+        for line in LETTERS[letter]:
+            for (x0, y0), (x1, y1) in zip(line, line[1:]):
+                n = math.hypot(x1 - x0, y1 - y0)
+                dx, dy = (x1 - x0) / n * half, (y1 - y0) / n * half
+                pts = [(x0 - dx - dy, y0 - dy + dx), (x1 + dx - dy, y1 + dy + dx),
+                       (x1 + dx + dy, y1 + dy - dx), (x0 - dx + dy, y0 - dy - dx)]
+                out.append(poly([f(left + (i * pitch + x) * unit / aspect, (1 + y) * unit) for x, y in pts], fill,
+                                alpha))
+    return "".join(out)
+
+
 def digit_key(i, seg):
     """elbaskb_state::update_display: digit i, segment seg -> MCU output x.y.z"""
     return "%d.%d.%d" % (((i << 1) | (seg >> 2 ^ 1)) & 3, seg & 3, i >> 1 ^ 1)
@@ -98,7 +130,7 @@ def main():
     groups = {g.get("name"): g for g in root.findall("group")}
     out, lit = [], []
 
-    def draw_element(ref, f, lamp):
+    def draw_element(ref, f, lamp, aspect):
         el = elements[ref]
         for comp in el:
             if comp.tag in ("rect", "disk"):
@@ -113,6 +145,8 @@ def main():
                     out.append(disk(f, fill, alpha))
                 elif state == "1":
                     lit.append(disk(f, fill, alpha, lamp))
+            elif comp.tag == "text":
+                out.append(text(f, comp.get("string"), int(el.get("align", "0")), aspect, *colour(comp.find("color"))))
             elif comp.tag == "led7seg":
                 fill, _ = colour(comp.find("color"))
                 i = int(lamp[5:])
@@ -139,7 +173,8 @@ def main():
             box = (min(p0[0], p1[0]), min(p0[1], p1[1]), abs(p1[0] - p0[0]), abs(p1[1] - p0[1]))
             o = orient(item.find("orientation"))
             if item.tag == "element":
-                draw_element(item.get("ref"), mapper(box, o), item.get("name"))
+                draw_element(item.get("ref"), mapper(box, o), item.get("name"),
+                             box[3] / box[2] if o[0] else box[2] / box[3])
             else:
                 g = groups[item.get("ref")]
                 gx, gy, gw, gh = bounds(g.find("bounds")) if g.find("bounds") is not None else (0, 0, 1, 1)

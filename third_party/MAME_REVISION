@@ -9,6 +9,9 @@ Sean Riddle, Lee Robson, Milan Galcik):
   sm530.{h,cpp}, sm530op.cpp                 -> src/cpu/sm5xx.{c,h}
   src/mame/handheld/hh_sm510.{h,cpp}         -> src/hardware/machine.c,
                                                 src/content/machines_mame.inc
+  The machine list comes from hh_sm510.cpp at commit
+  90891d0cd6491554da4e0660d0c709737de69d45 (23 December 2026). The CPU
+  sources are the same in both revisions.
 
 Converted (CC0-1.0, hap):
   src/mame/layout/elbaskb.lay                -> src/content/builtin_elbaskb.inc

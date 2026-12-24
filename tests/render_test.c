@@ -12,6 +12,7 @@ static LCDMachine m;
 static LCDRenderOptions defaults(void)
 {
     LCDRenderOptions o;
+    memset(&o, 0, sizeof(o));
     o.box_w = 640;
     o.box_h = 480;
     o.gap = 40;
@@ -288,6 +289,37 @@ static void test_condition(void)
     lcd_render_free(&r);
 }
 
+static void test_shadow(void)
+{
+    LCDRender plain, shaded;
+    LCDRenderOptions o = defaults();
+    LCDSvgSource src = {content.svg[0], content.svg_size[0]};
+    static LCDMachine t;
+    char err[128];
+    const uint32_t *a, *b;
+    size_t i, darker = 0, lighter = 0;
+    CHECK_EQ(lcd_render_build(&plain, content.def, &src, 1, &o, false, err, sizeof(err)), 0);
+    o.shadow = 40;
+    CHECK_EQ(lcd_render_build(&shaded, content.def, &src, 1, &o, false, err, sizeof(err)), 0);
+    CHECK_EQ(shaded.segment_count, plain.segment_count * 2u);
+    lcd_machine_clone(&t, &m);
+    lcd_machine_run(&t, LCD_OSC_HZ * 2, NULL);
+    a = lcd_render_frame(&plain, &t, NULL);
+    b = lcd_render_frame(&shaded, &t, NULL);
+    for (i = 0; i < (size_t)plain.width * plain.height; ++i) {
+        darker += (b[i] & 0xffu) < (a[i] & 0xffu);
+        lighter += (b[i] & 0xffu) > (a[i] & 0xffu);
+    }
+    CHECK(darker > 500);
+    CHECK_EQ(lighter, 0);
+    t.cpu.bp = 0;
+    lcd_machine_run(&t, LCD_OSC_HZ, NULL);
+    b = lcd_render_frame(&shaded, &t, NULL);
+    CHECK(memcmp(b, shaded.background, (size_t)shaded.width * shaded.height * 4u) == 0);
+    lcd_render_free(&plain);
+    lcd_render_free(&shaded);
+}
+
 /* MAME draws the SVG in document order: static shapes after a segment cover it */
 static void test_order(void)
 {
@@ -356,6 +388,7 @@ int main(void)
     test_png();
     test_gnw();
     test_condition();
+    test_shadow();
     test_order();
     lcd_content_free(&content);
     return test_finish("render_test (SVG keys, layouts, pixel formats, dirty tracking, background.png, PNG, .gnw, LCD condition, draw order, LED layout)");

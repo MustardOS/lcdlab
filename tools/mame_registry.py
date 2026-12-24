@@ -119,6 +119,10 @@ def parse_ports(body, all_ports, depth=0):
         if bit:
             mask, act, ipt, rest = int(bit.group(1), 0), bit.group(2), bit.group(3), bit.group(4)
             name = re.search(r'PORT_NAME\(\s*(?:u8)?"([^"]*)"\s*\)', rest)
+            label = name.group(1) if name else None
+            english = re.fullmatch(r"[^\x00-\x7f].*\(([\x20-\x7e]+)\)", label or "")
+            if english:
+                label = english.group(1)
             code = re.search(r"PORT_CODE\(\s*KEYCODE_(\w+)\s*\)", rest)
             cond = re.search(r'PORT_CONDITION\(\s*"(\w+)"\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*\)', rest)
             extra = {"key": code.group(1) if code else None, "cocktail": "PORT_COCKTAIL" in rest}
@@ -131,7 +135,7 @@ def parse_ports(body, all_ports, depth=0):
                     extra["cond"] = (cond.group(1), int(cond.group(2), 0))
                 elif ipt == "DIAL" and default == 0 and "PORT_CODE_DEC(INPUT_CODE_INVALID)" in rest:
                     extra["dial"] = True
-            add_bit(ports, cur, (mask, active_low, ipt, name.group(1) if name else None, 0,
+            add_bit(ports, cur, (mask, active_low, ipt, label, 0,
                                  "acl_button" in rest, extra), modify)
     return ports
 
@@ -156,7 +160,7 @@ def fold_conditions(pdefs):
 def write_compatibility(rows, revision):
     clocks = set(re.findall(r'^\{"(\w+)"', open("src/content/rtc_layouts.inc").read(), re.M))
     out = ["# Compatibility", "",
-           "- This list covers the machines in MAME %s `hh_sm510.cpp` that LCD Lab runs." % revision,
+           "- LCD Lab runs every machine in `hh_sm510.cpp` from MAME %s." % revision,
            "- `tools/mame_registry.py` generates this file.",
            "- Edit the generator, not this file.",
            "- **Clock** marks games that start at the system time.",
@@ -173,7 +177,7 @@ def main():
         sys.exit(__doc__)
     mame = sys.argv[1]
     src = open(mame + "/src/mame/handheld/hh_sm510.cpp").read()
-    revision = "0.289"
+    revision = "0.289 (23 December 2026 sources)"
 
     systs = re.findall(r"^SYST\(\s*([0-9?]+)\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*\w+\s*,\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*,"
                        r"\s*\w+\s*,\s*\"([^\"]*)\"\s*,\s*\"([^\"]*)\"\s*,\s*([^)]*)\)", src, re.M)

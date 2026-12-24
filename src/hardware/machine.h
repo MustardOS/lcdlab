@@ -64,12 +64,13 @@ void lcd_machine_run(LCDMachine *m, unsigned ticks, uint8_t *levels);
 void lcd_machine_run_pcm(LCDMachine *m, unsigned ticks, uint8_t *levels, int16_t *pcm);
 
 /* writes a time of day into the game's clock RAM (machines with an RTC layout) */
-bool lcd_machine_set_clock(LCDMachine *m, unsigned hour24, unsigned minute);
+bool lcd_machine_set_clock(LCDMachine *m, unsigned hour24, unsigned minute, unsigned second);
+void lcd_machine_show_clock(LCDMachine *m, const LCDRtcDef *r, unsigned hour24, unsigned minute, unsigned second);
 /* powers on like a user would: lets the program boot, then presses Time to leave the segment test;
    false when the machine has no Time button */
-bool lcd_machine_boot_to_clock(LCDMachine *m);
+bool lcd_machine_boot_to_clock(LCDMachine *m, unsigned presses);
 /* encodes a time of day into RAM with a given layout */
-void lcd_rtc_write(SM5xx *cpu, const LCDRtcDef *r, unsigned hour24, unsigned minute);
+void lcd_rtc_write(SM5xx *cpu, const LCDRtcDef *r, unsigned hour24, unsigned minute, unsigned second);
 
 /* segment brightness 0..255 for output x.y.z, following MAME's decay model */
 uint8_t lcd_machine_segment_level(const LCDMachine *m, unsigned x, unsigned y, unsigned z, bool fade);

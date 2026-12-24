@@ -12,6 +12,7 @@ typedef struct {
     unsigned gap;            /* dual screen gap in MAME layout units (40 upstream) */
     uint8_t contrast;        /* 0..100, segment opacity */
     uint8_t ghost;           /* 0..100, inactive segment visibility */
+    uint8_t shadow;
     uint32_t tint;           /* 0xRRGGBB multiplied over the LCD, MAME uses b3b5b8 */
     bool fade;               /* use the decay counter for gradual segment response */
     uint8_t rise, fall;      /* LCD response per frame (255 instant): slow panels leave trails */

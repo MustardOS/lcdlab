@@ -239,6 +239,45 @@ static void test_machine(void)
     retro_unload_game();
 }
 
+static void test_battery(void)
+{
+    static uint8_t saved[4096];
+    size_t size;
+    uint8_t *memory;
+    CHECK(load_selftest());
+    CHECK_EQ(retro_get_memory_size(RETRO_MEMORY_SAVE_RAM), 0);
+    CHECK(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) == NULL);
+    retro_unload_game();
+
+    option_overrides[1][0] = "lcd_lab_battery";
+    option_overrides[1][1] = "Enabled";
+    CHECK(load_selftest());
+    size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+    CHECK(size > 1000 && size < sizeof(saved));
+    run_frames(5);
+    memset(retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM), 7, 16);
+    memory = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    CHECK(memory != NULL);
+    memcpy(saved, memory, size);
+    retro_unload_game();
+
+    CHECK(load_selftest());
+    memcpy(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), saved, size);
+    CHECK(!memcmp(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), saved, size));
+    CHECK(((uint8_t *)retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM))[5] != 7);
+    retro_run();
+    memory = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    CHECK(((uint8_t *)retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM))[5] == 7);
+    retro_unload_game();
+
+    CHECK(load_selftest());
+    memset(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), 0x5a, size);
+    run_frames(3);
+    CHECK_EQ(last_w, 540);
+    retro_unload_game();
+    option_overrides[1][0] = NULL;
+}
+
 static void test_background(void)
 {
     size_t size = 0;
@@ -283,8 +322,10 @@ int main(void)
     CHECK(!strcmp(sys.valid_extensions, "zip|gnw|lcd") && sys.block_extract);
     test_contentless_and_manifest();
     test_rejection();
-    if (selftest)
+    if (selftest) {
         test_machine();
+        test_battery();
+    }
     test_background();
     retro_deinit();
     free(selftest);

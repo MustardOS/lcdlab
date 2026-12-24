@@ -133,14 +133,11 @@ static uint32_t tint_rgb(uint32_t r, uint32_t g, uint32_t b, uint32_t tint)
 
 static uint32_t blend32(uint32_t dst, uint32_t src, unsigned a)
 {
-    uint32_t out = 0;
-    unsigned shift;
-    for (shift = 0; shift < 24u; shift += 8u) {
-        unsigned s = src >> shift & 0xffu, d = dst >> shift & 0xffu;
-        unsigned t = s * a + d * (255u - a) + 128u;
-        out |= (uint32_t)((t + (t >> 8)) >> 8) << shift;
-    }
-    return out;
+    uint32_t rb = (src & 0xff00ffu) * a + (dst & 0xff00ffu) * (255u - a) + 0x800080u;
+    uint32_t g = (src >> 8 & 0xffu) * a + (dst >> 8 & 0xffu) * (255u - a) + 0x80u;
+    rb = (rb + (rb >> 8 & 0xff00ffu)) >> 8 & 0xff00ffu;
+    g = (g + (g >> 8)) & 0xff00u;
+    return rb | g;
 }
 
 static uint16_t to565(uint32_t c)
@@ -437,6 +434,109 @@ void lcd_render_free(LCDRender *r)
     memset(r, 0, sizeof(*r));
 }
 
+static void blur(uint16_t *out, const uint16_t *in, size_t step, size_t lines, size_t line_step, size_t count,
+                 size_t radius)
+{
+    size_t l, i;
+    for (l = 0; l < lines; ++l) {
+        const uint16_t *src = in + l * line_step;
+        uint16_t *dst = out + l * line_step;
+        unsigned sum = 0;
+        for (i = 0; i < radius && i < count; ++i)
+            sum += src[i * step];
+        for (i = 0; i < count; ++i) {
+            if (i + radius < count)
+                sum += src[(i + radius) * step];
+            if (i > radius)
+                sum -= src[(i - radius - 1u) * step];
+            dst[i * step] = (uint16_t)(sum / (2u * radius + 1u));
+        }
+    }
+}
+
+static int add_shadows(LCDRender *r, unsigned strength)
+{
+    size_t offset = ((size_t)r->height * 5u + 540u) / 1080u, radius, cap = r->pixel_count, count = r->segment_count;
+    size_t i, shadows = 0;
+    uint16_t *mask, *soft;
+    LCDSegment *segments;
+    uint8_t *levels;
+    if (!strength)
+        return 0;
+    offset = offset ? offset : 1u;
+    radius = (offset + 1u) / 2u;
+    segments = malloc(count * 2u * sizeof(*segments));
+    levels = calloc(count * 2u, 1);
+    mask = malloc((r->width + 2u * radius) * (r->height + 2u * radius) * sizeof(*mask));
+    soft = malloc((r->width + 2u * radius) * (r->height + 2u * radius) * sizeof(*soft));
+    if (!segments || !levels || !mask || !soft)
+        goto fail;
+    for (i = 0; i < count; ++i) {
+        const LCDSegment *s = &r->segments[i];
+        size_t w = (size_t)(s->x1 - s->x0) + 2u * radius, h = (size_t)(s->y1 - s->y0) + 2u * radius, k, x, y;
+        size_t left = s->x0 + offset - radius, top = s->y0 + offset - radius;
+        LCDSegment *d;
+        if (s->always)
+            continue;
+        memset(mask, 0, w * h * sizeof(*mask));
+        for (k = s->first; k < (size_t)s->first + s->count; ++k)
+            mask[(r->pixel_offset[k] / r->width - s->y0 + radius) * w + r->pixel_offset[k] % r->width - s->x0 +
+                 radius] = r->pixel_alpha[k];
+        blur(soft, mask, 1, h, w, w, radius);
+        blur(mask, soft, w, w, 1, h, radius);
+        if (r->pixel_count + w * h > cap) {
+            size_t want = (r->pixel_count + w * h) * 2u;
+            uint32_t *offsets = realloc(r->pixel_offset, want * sizeof(*offsets)), *colours;
+            uint8_t *alphas;
+            if (!offsets)
+                goto fail;
+            r->pixel_offset = offsets;
+            colours = realloc(r->pixel_colour, want * sizeof(*colours));
+            if (!colours)
+                goto fail;
+            r->pixel_colour = colours;
+            alphas = realloc(r->pixel_alpha, want);
+            if (!alphas)
+                goto fail;
+            r->pixel_alpha = alphas;
+            cap = want;
+        }
+        d = &segments[shadows++];
+        *d = *s;
+        d->first = (uint32_t)r->pixel_count;
+        for (y = 0; y < h && top + y < r->height; ++y)
+            for (x = 0; x < w && left + x < r->width; ++x) {
+                unsigned a = mask[y * w + x] * strength / 100u;
+                if (!a)
+                    continue;
+                r->pixel_offset[r->pixel_count] = (uint32_t)((top + y) * r->width + left + x);
+                r->pixel_colour[r->pixel_count] = 0;
+                r->pixel_alpha[r->pixel_count++] = (uint8_t)a;
+            }
+        d->count = (uint32_t)(r->pixel_count - d->first);
+        d->x0 = (uint16_t)left;
+        d->y0 = (uint16_t)top;
+        d->x1 = (uint16_t)(left + w < r->width ? left + w : r->width);
+        d->y1 = (uint16_t)(top + h < r->height ? top + h : r->height);
+    }
+    memcpy(segments + shadows, r->segments, count * sizeof(*segments));
+    free(r->segments);
+    free(r->last_levels);
+    free(mask);
+    free(soft);
+    r->segments = segments;
+    r->last_levels = levels;
+    r->segment_count += (unsigned)shadows;
+    return 0;
+
+fail:
+    free(segments);
+    free(levels);
+    free(mask);
+    free(soft);
+    return -1;
+}
+
 int lcd_render_build(LCDRender *r, const LCDMachineDef *def, const LCDSvgSource *svgs, unsigned svg_count,
                      const LCDRenderOptions *opt, bool rgb565, char *err, size_t err_len)
 {
@@ -521,11 +621,12 @@ int lcd_render_build(LCDRender *r, const LCDMachineDef *def, const LCDSvgSource 
         r->background = bg32;
     }
     bg32 = NULL;
-    if (!r->last_levels || !r->frame || !r->background) {
+    if (!r->last_levels || !r->frame || !r->background || add_shadows(r, opt->shadow) != 0) {
         lcd_render_free(r);
         set_error(err, err_len, "Out of memory allocating display");
         return -1;
     }
+    memcpy(r->frame, r->background, pixels * (rgb565 ? 2u : 4u));
     return 0;
 
 fail:
@@ -651,11 +752,12 @@ int lcd_render_build_gnw(LCDRender *r, const uint8_t *gnw, const LCDRenderOption
     } else {
         r->background = bg32;
     }
-    if (!r->background) {
+    if (!r->background || add_shadows(r, opt->shadow) != 0) {
         lcd_render_free(r);
         set_error(err, err_len, "Out of memory building .gnw display");
         return -1;
     }
+    memcpy(r->frame, r->background, pixels * (rgb565 ? 2u : 4u));
     return 0;
 }
 

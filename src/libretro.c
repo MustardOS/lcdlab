@@ -5,6 +5,7 @@
 #include "diagnostics/display.h"
 #include "diagnostics/game.h"
 #include "hardware/machine.h"
+#include "options.h"
 #include "renderer/lcd_render.h"
 #include "util/hash.h"
 #include <stdio.h>
@@ -12,10 +13,11 @@
 #include <string.h>
 #include <time.h>
 
-#define CORE_VERSION "0.4.7"
+#define CORE_VERSION "0.5.0"
 #define STATE_MAGIC UINT32_C(0x4C434453) /* LCDS */
 #define STATE_VERSION 5u
 #define FPS 60u
+#define STICK_ON 0x4000
 #define MAX_TICKS_PER_FRAME (LCD_OSC_HZ / FPS + 1u)
 
 typedef enum { MODE_NONE, MODE_DIAGNOSTIC, MODE_MACHINE } Mode;
@@ -31,6 +33,7 @@ static retro_log_printf_t log_cb;
 static Mode mode;
 static bool rgb565;
 static bool can_dupe;
+static bool joypad_bitmasks;
 
 static LCDGame game_state;
 static LCDAudio sound_state;
@@ -47,23 +50,16 @@ static int32_t dc_in, dc_out;
 static unsigned frames_since_real;
 static bool use_background = true;
 static bool use_rtc = true;
+static bool keep_battery;
+static uint8_t *battery;
+static size_t battery_size;
+static bool battery_pending;
 static unsigned frames_since_load;
 static uint8_t levels[MAX_TICKS_PER_FRAME];
 static int16_t sample_audio[MAX_TICKS_PER_FRAME];
 static LCDSamples samples;
 static char system_dir[512];
 static int16_t machine_audio[MAX_TICKS_PER_FRAME * 2u];
-
-static const struct retro_variable core_options[] = {
-    {"lcd_lab_rtc", "Real-time clock (supported games); Enabled|Disabled"},
-    {"lcd_lab_background", "Background image (background.png); Enabled|Disabled"},
-    {"lcd_lab_resolution", "Display size; 640x480|720x720|800x600|960x720|1280x960|1920x1440|480x320|320x240"},
-    {"lcd_lab_condition", "LCD condition; Perfect|Good|Worn|Bad"},
-    {"lcd_lab_tint", "LCD tint; MAME grey|Neutral|Green|Amber"},
-    {"lcd_lab_gap", "Dual screen gap; MAME|None"},
-    {"lcd_lab_sound", "Piezo sound; Enabled|Disabled"},
-    {"lcd_lab_speed", "Test game speed; Normal|Fast"},
-    {NULL, NULL}};
 
 static const struct retro_input_descriptor diag_descriptors[] = {
     {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move left"},
@@ -132,10 +128,12 @@ static void read_options(void)
                           : option_is("lcd_lab_tint", "Amber") ? UINT32_C(0xe6d6aa)
                                                                 : UINT32_C(0xb3b5b8);
     render_options.fade = false;
+    render_options.shadow = option_is("lcd_lab_shadow", "Strong") ? 45u : option_is("lcd_lab_shadow", "Soft") ? 25u : 0u;
     render_options.gap = option_is("lcd_lab_gap", "None") ? 0u : 40u;
     sound_enabled = !option_is("lcd_lab_sound", "Disabled");
     use_background = !option_is("lcd_lab_background", "Disabled");
     use_rtc = !option_is("lcd_lab_rtc", "Disabled");
+    keep_battery = option_is("lcd_lab_battery", "Enabled");
 
     diag_options.contrast = 1u;
     diag_options.ghost = !option_is("lcd_lab_condition", "Perfect") && get_option("lcd_lab_condition") != NULL;
@@ -151,7 +149,7 @@ void retro_set_environment(retro_environment_t cb)
     environment_cb = cb;
     if (cb) {
         cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &yes);
-        cb(RETRO_ENVIRONMENT_SET_VARIABLES, (void *)core_options);
+        lcd_options_announce(cb);
     }
 }
 
@@ -166,6 +164,7 @@ void retro_init(void)
     struct retro_log_callback logger;
     if (environment_cb && environment_cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logger))
         log_cb = logger.log;
+    joypad_bitmasks = environment_cb && environment_cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, NULL);
     lcd_display_init();
     lcd_game_reset(&game_state);
     memset(&sound_state, 0, sizeof(sound_state));
@@ -177,11 +176,14 @@ void retro_init(void)
 static unsigned video_width(void) { return render.width; }
 static unsigned video_height(void) { return render.height; }
 
+static void drop_battery(void);
+
 void retro_deinit(void)
 {
     lcd_render_free(&render);
     lcd_content_free(&content);
     lcd_samples_free(&samples);
+    drop_battery();
     mode = MODE_NONE;
     log_cb = NULL;
 }
@@ -237,15 +239,32 @@ void retro_reset(void)
     memset(&sound_state, 0, sizeof(sound_state));
 }
 
+static uint32_t stick_mask(unsigned index, unsigned axis, unsigned low, unsigned high)
+{
+    int16_t v = input_state_cb(0, RETRO_DEVICE_ANALOG, index, axis);
+    return v <= -STICK_ON ? UINT32_C(1) << low : v >= STICK_ON ? UINT32_C(1) << high : 0u;
+}
+
 static uint32_t joypad_mask(void)
 {
     uint32_t mask = 0;
     unsigned id;
     if (!input_state_cb)
         return 0;
-    for (id = 0; id <= RETRO_DEVICE_ID_JOYPAD_R3; ++id)
-        if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, id))
-            mask |= UINT32_C(1) << id;
+    if (joypad_bitmasks)
+        mask = (uint16_t)input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK);
+    else
+        for (id = 0; id <= RETRO_DEVICE_ID_JOYPAD_R3; ++id)
+            if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, id))
+                mask |= UINT32_C(1) << id;
+    mask |= stick_mask(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, RETRO_DEVICE_ID_JOYPAD_LEFT,
+                       RETRO_DEVICE_ID_JOYPAD_RIGHT);
+    mask |= stick_mask(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, RETRO_DEVICE_ID_JOYPAD_UP,
+                       RETRO_DEVICE_ID_JOYPAD_DOWN);
+    mask |= stick_mask(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, RETRO_DEVICE_ID_JOYPAD_Y,
+                       RETRO_DEVICE_ID_JOYPAD_A);
+    mask |= stick_mask(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, RETRO_DEVICE_ID_JOYPAD_X,
+                       RETRO_DEVICE_ID_JOYPAD_B);
     return mask;
 }
 
@@ -329,18 +348,20 @@ static void sync_clock(void)
 {
     time_t now = time(NULL);
     const struct tm *t = localtime(&now);
-    if (use_rtc && t && lcd_machine_set_clock(&machine, (unsigned)t->tm_hour, (unsigned)t->tm_min) && log_cb)
-        log_cb(RETRO_LOG_INFO, "LCD Lab: clock set to %02d:%02d\n", t->tm_hour, t->tm_min);
+    if (use_rtc && t)
+        lcd_machine_set_clock(&machine, (unsigned)t->tm_hour, (unsigned)t->tm_min, (unsigned)t->tm_sec);
 }
 
 static void start_clock(void)
 {
     const LCDRtcDef *rtc = lcd_registry_rtc(content.def->id);
-    if (!use_rtc || !rtc || !rtc->present || !lcd_machine_boot_to_clock(&machine))
+    time_t now = time(NULL);
+    const struct tm *t = localtime(&now);
+    if (!use_rtc || !t || !rtc || !rtc->present || !lcd_machine_boot_to_clock(&machine, rtc->presses))
         return;
-    sync_clock();
-    /* let the program redraw and the LCD settle so the first frame shows the new time */
-    lcd_machine_run(&machine, LCD_OSC_HZ + LCD_OSC_HZ / 4u, NULL);
+    lcd_machine_show_clock(&machine, rtc, (unsigned)t->tm_hour, (unsigned)t->tm_min, (unsigned)t->tm_sec);
+    if (log_cb)
+        log_cb(RETRO_LOG_INFO, "LCD Lab: clock set to %02d:%02d:%02d\n", t->tm_hour, t->tm_min, t->tm_sec);
 }
 
 static void run_machine(uint32_t pad)
@@ -400,6 +421,8 @@ static void run_diagnostic(uint32_t pad)
         video_cb(frame, LCD_WIDTH, LCD_HEIGHT, LCD_WIDTH * (rgb565 ? sizeof(uint16_t) : sizeof(uint32_t)));
 }
 
+static void restore_battery(void);
+
 void retro_run(void)
 {
     uint32_t pad;
@@ -409,6 +432,8 @@ void retro_run(void)
     if (input_poll_cb)
         input_poll_cb();
     pad = joypad_mask();
+    if (battery_pending)
+        restore_battery();
     if (mode == MODE_MACHINE)
         run_machine(pad);
     else if (mode == MODE_DIAGNOSTIC)
@@ -484,6 +509,7 @@ bool retro_unserialize(const void *data, size_t size)
         get32(p + 16) != payload)
         return false;
     p += HEADER_SIZE;
+    battery_pending = false;
     if (mode == MODE_MACHINE) {
         size_t ms = lcd_machine_state_size();
         uint32_t rem = get32(p + ms);
@@ -507,6 +533,35 @@ bool retro_unserialize(const void *data, size_t size)
         memcpy(&sound_state, p + sizeof(g), sizeof(sound_state));
     }
     return true;
+}
+
+static void drop_battery(void)
+{
+    free(battery);
+    battery = NULL;
+    battery_size = 0;
+    battery_pending = false;
+}
+
+static void insert_battery(void)
+{
+    drop_battery();
+    if (!keep_battery)
+        return;
+    battery_size = retro_serialize_size();
+    battery = calloc(1, battery_size);
+    battery_pending = battery != NULL;
+}
+
+static void restore_battery(void)
+{
+    battery_pending = false;
+    if (!get32(battery))
+        return;
+    if (!retro_unserialize(battery, battery_size)) {
+        if (log_cb)
+            log_cb(RETRO_LOG_WARN, "LCD Lab: the saved battery memory is not from this version; starting fresh\n");
+    }
 }
 
 static bool negotiate_pixel_format(void)
@@ -608,8 +663,14 @@ bool retro_load_game(const struct retro_game_info *info)
         lcd_content_free(&content);
         return start_diagnostic();
     }
-    if (content.message[0])
-        notify(RETRO_LOG_WARN, content.message);
+    if (content.message[0]) {
+        if (content.warning == 2) {
+            if (log_cb)
+                log_cb(RETRO_LOG_INFO, "LCD Lab: %s\n", content.message);
+        } else {
+            notify(RETRO_LOG_WARN, content.message);
+        }
+    }
     if (lcd_machine_init(&machine, content.def, content.rom, content.rom_size) != 0) {
         notify(RETRO_LOG_ERROR, "Machine initialisation failed");
         lcd_content_free(&content);
@@ -629,6 +690,7 @@ bool retro_load_game(const struct retro_game_info *info)
     tick_remainder = 0;
     dc_in = dc_out = 0;
     mode = MODE_MACHINE;
+    insert_battery();
     if (log_cb)
         log_cb(RETRO_LOG_INFO, "LCD Lab: loaded %s (%s), %ux%u%s\n", content.def->title, content.def->id,
                video_width(), video_height(), content.background ? " with background.png" : "");
@@ -648,6 +710,7 @@ void retro_unload_game(void)
     lcd_render_free(&render);
     lcd_content_free(&content);
     lcd_samples_free(&samples);
+    drop_battery();
     mode = MODE_NONE;
 }
 
@@ -655,12 +718,20 @@ unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
 
 void *retro_get_memory_data(unsigned id)
 {
-    return mode == MODE_MACHINE && id == RETRO_MEMORY_SYSTEM_RAM ? machine.cpu.ram : NULL;
+    if (mode == MODE_MACHINE && id == RETRO_MEMORY_SYSTEM_RAM)
+        return machine.cpu.ram;
+    if (mode != MODE_MACHINE || id != RETRO_MEMORY_SAVE_RAM || !battery)
+        return NULL;
+    if (!battery_pending)
+        retro_serialize(battery, battery_size);
+    return battery;
 }
 
 size_t retro_get_memory_size(unsigned id)
 {
-    return mode == MODE_MACHINE && id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(machine.cpu.ram) : 0u;
+    if (mode == MODE_MACHINE && id == RETRO_MEMORY_SYSTEM_RAM)
+        return sizeof(machine.cpu.ram);
+    return mode == MODE_MACHINE && id == RETRO_MEMORY_SAVE_RAM && battery ? battery_size : 0u;
 }
 
 void retro_cheat_reset(void) {}

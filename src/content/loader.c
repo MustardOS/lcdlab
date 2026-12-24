@@ -290,9 +290,14 @@ static int content_from_zip(LCDContent *c, const uint8_t *zip, size_t size, cons
         }
         c->melody = fs.found ? extract(src, src_size, &fs.entry, 0) : NULL;
         c->melody_size = fs.entry.size;
-        if (!c->melody || c->melody_size != 0x100 || lcd_crc32(0, c->melody, 0x100) != rs.def->melody.crc) {
-            message(c, 0, "Missing or bad melody ROM '%s' in the %s ROM set", rs.def->melody.name, rs.def->id);
-            goto done;
+        if (!c->melody || c->melody_size != 0x100) {
+            free(c->melody);
+            c->melody = NULL;
+            c->melody_size = 0;
+            message(c, 1, "Missing or bad melody ROM '%s' in the %s ROM set: playing without music",
+                    rs.def->melody.name, rs.def->id);
+        } else if (lcd_crc32(0, c->melody, 0x100) != rs.def->melody.crc && !c->message[0]) {
+            message(c, 2, "Melody ROM '%s' is not the current MAME dump of %s", rs.def->melody.name, rs.def->id);
         }
     }
     c->kind = LCD_CONTENT_MACHINE;

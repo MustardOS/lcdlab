@@ -314,33 +314,51 @@ void lcd_machine_run_pcm(LCDMachine *m, unsigned ticks, uint8_t *levels, int16_t
     }
 }
 
-bool lcd_machine_boot_to_clock(LCDMachine *m)
+bool lcd_machine_boot_to_clock(LCDMachine *m, unsigned presses)
 {
     const LCDInputDef *in;
     uint32_t time_key = 0;
+    unsigned i;
     for (in = m->def->inputs; in < m->def->inputs + LCD_MAX_INPUTS && in->label; ++in)
         if (!strcmp(in->label, "Time") && in->retro_id < 32u)
             time_key = UINT32_C(1) << in->retro_id;
     if (!time_key)
         return false;
     lcd_machine_run(m, LCD_OSC_HZ, NULL);
-    lcd_machine_set_buttons(m, time_key);
-    lcd_machine_run(m, LCD_OSC_HZ / 6u, NULL);
-    lcd_machine_set_buttons(m, 0);
-    lcd_machine_run(m, LCD_OSC_HZ / 3u, NULL);
+    for (i = 0; i <= presses; ++i) {
+        lcd_machine_set_buttons(m, time_key);
+        lcd_machine_run(m, LCD_OSC_HZ / 6u, NULL);
+        lcd_machine_set_buttons(m, 0);
+        lcd_machine_run(m, LCD_OSC_HZ / 3u, NULL);
+    }
+    if (presses)
+        lcd_machine_run(m, LCD_OSC_HZ * 2u, NULL);
     return true;
 }
 
-bool lcd_machine_set_clock(LCDMachine *m, unsigned hour24, unsigned minute)
+bool lcd_machine_set_clock(LCDMachine *m, unsigned hour24, unsigned minute, unsigned second)
 {
     const LCDRtcDef *r = lcd_registry_rtc(m->def->id);
     if (!r || !r->present || hour24 > 23u || minute > 59u)
         return false;
-    lcd_rtc_write(&m->cpu, r, hour24, minute);
+    lcd_rtc_write(&m->cpu, r, hour24, minute, second);
     return true;
 }
 
-void lcd_rtc_write(SM5xx *cpu, const LCDRtcDef *r, unsigned hour24, unsigned minute)
+void lcd_machine_show_clock(LCDMachine *m, const LCDRtcDef *r, unsigned hour24, unsigned minute, unsigned second)
+{
+    bool seconds = r->s10 != r->s1;
+    unsigned before = (hour24 * 60u + minute + 1439u) % 1440u;
+    if (seconds)
+        lcd_rtc_write(&m->cpu, r, before / 60u, before % 60u, 59u);
+    else
+        lcd_rtc_write(&m->cpu, r, hour24, minute, 0u);
+    lcd_machine_run(m, LCD_OSC_HZ + LCD_OSC_HZ / 4u, NULL);
+    if (seconds)
+        lcd_rtc_write(&m->cpu, r, hour24, minute, second);
+}
+
+void lcd_rtc_write(SM5xx *cpu, const LCDRtcDef *r, unsigned hour24, unsigned minute, unsigned second)
 {
     unsigned h = r->h24 ? hour24 : (hour24 % 12u ? hour24 % 12u : 12u);
     bool pm = hour24 >= 12u;
@@ -350,6 +368,11 @@ void lcd_rtc_write(SM5xx *cpu, const LCDRtcDef *r, unsigned hour24, unsigned min
         sm5xx_ram_write(cpu, r->ap, pm ? r->ap_pm : r->ap_am);
     sm5xx_ram_write(cpu, r->m10, (uint8_t)(minute / 10u));
     sm5xx_ram_write(cpu, r->m1, (uint8_t)(minute % 10u));
+    if (r->s10 != r->s1) {
+        second = second > 59u ? 59u : second;
+        sm5xx_ram_write(cpu, r->s10, (uint8_t)(second / 10u));
+        sm5xx_ram_write(cpu, r->s1, (uint8_t)(second % 10u));
+    }
 }
 
 static const uint8_t *decay_at(const LCDMachine *m, unsigned x, unsigned y, unsigned z)
